@@ -38,6 +38,8 @@ st.caption(
     " par click karke tayari shuru karein."
 )
 
+MODEL_NAME = "gemini-3.5-flash-lite"
+
 
 class MCQ(BaseModel):
   question: str
@@ -113,7 +115,7 @@ with st.sidebar:
             st.session_state["raw_text"] = extract_pptx_text(file_bytes)
 
           response = client.models.generate_content(
-              model="gemini-2.5-flash",
+              model=MODEL_NAME,
               contents=build_payload(prompt),
               config=types.GenerateContentConfig(
                   response_mime_type="application/json",
@@ -205,7 +207,7 @@ if "study_data" in st.session_state:
               " aur kya kami hai."
           )
           eval_res = client.models.generate_content(
-              model="gemini-2.5-flash", contents=build_payload(eval_prompt)
+              model=MODEL_NAME, contents=build_payload(eval_prompt)
           )
           st.markdown(eval_res.text)
 
@@ -231,7 +233,7 @@ if "study_data" in st.session_state:
               " mein se marks dein aur batayein kya behtari ho sakti hai."
           )
           eval_res = client.models.generate_content(
-              model="gemini-2.5-flash", contents=build_payload(eval_prompt)
+              model=MODEL_NAME, contents=build_payload(eval_prompt)
           )
           st.markdown(eval_res.text)
 
@@ -259,7 +261,7 @@ if "study_data" in st.session_state:
               f" mein pooche toh Roman Urdu mein jawab do.\nSawal: {user_q}"
           )
           ans = client.models.generate_content(
-              model="gemini-2.5-flash", contents=build_payload(chat_prompt)
+              model=MODEL_NAME, contents=build_payload(chat_prompt)
           )
           st.markdown(ans.text)
           st.session_state["chat_history"].append(
@@ -279,13 +281,13 @@ else:
       "👈 Shuru karne ke liye left sidebar mein apni **Gemini API Key** dalein"
       " aur **PDF ya PPTX** slides upload karein."
   )
-  c1, c2, c3, c4, c5 = st.columns(5)
-  c1.button(
-      "📝\nMCQ Quiz\n(Upload first)", disabled=True, use_container_width=True
-  )
-  c2.button(
-      "📌\nShort Questions\n(Upload first)",
-      disabled=True,
-      use_container_width=True,
-  )
+  cols = st.columns(5)
+  labels = [
+      "📝\nMCQ Quiz",
+      "📌\nShort Questions",
+      "📑\nLong Questions",
+      "💬\nAI Chatbot",
+      "📄\nUploaded Slides",
+  ]
+  for col, label in zip(cols, labels):
 
