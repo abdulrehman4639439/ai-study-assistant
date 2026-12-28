@@ -1,3 +1,4 @@
+import io
 import json
 from google import genai
 from google.genai import types
@@ -52,8 +53,6 @@ class StudyMaterial(BaseModel):
 
 
 def extract_pptx_text(file_bytes):
-  import io
-
   prs = Presentation(io.BytesIO(file_bytes))
   text = ""
   for slide_num, slide in enumerate(prs.slides, 1):
@@ -63,6 +62,15 @@ def extract_pptx_text(file_bytes):
         text += shape.text + "\n"
     text += "\n"
   return text
+
+
+def build_payload(prompt_text):
+  if st.session_state["file_type"] == "pdf":
+    pdf_part = types.Part.from_bytes(
+        data=st.session_state["file_bytes"], mime_type="application/pdf"
+    )
+    return [pdf_part, prompt_text]
+  return f"Notes:\n{st.session_state['raw_text'][:25000]}\n\n{prompt_text}"
 
 
 if "active_box" not in st.session_state:
@@ -79,37 +87,34 @@ with st.sidebar:
     if st.button("🚀 Generate Study Material", use_container_width=True):
       with st.spinner("AI aapki file parh kar paper bana raha hai..."):
         try:
-          clean_key = api_key.strip()
-          client = genai.Client(api_key=clean_key)
+          client = genai.Client(api_key=api_key.strip())
           file_bytes = uploaded_file.getvalue()
           st.session_state["file_name"] = uploaded_file.name
           st.session_state["file_bytes"] = file_bytes
           st.session_state["file_type"] = uploaded_file.name.split(".")[-1].lower()
 
-          prompt = """
-                    Diye gaye study material (slides/notes/scanned pages) ko ghaur se parhein aur students ke exam ki tayari ke liye:
-                    1. 'extracted_summary': Is file mein likhe gaye tamam ahem topics aur notes ka saaf suthra text/summary likhein.
-                    2. 'mcqs': 5 MCQs banayein (har MCQ ke 4 options hon aur 'correct_answer' bilkul un 4 options mein se ek se exact match kare).
-                    3. 'short_questions': 5 Important Short Questions banayein.
-                    4. 'long_questions': 3 Important Long Questions banayein.
-                    """
+          prompt = (
+              "Diye gaye study material ko ghaur se parhein aur students ke"
+              " exam ki tayari ke liye: 1. 'extracted_summary': Is file mein"
+              " likhe gaye tamam ahem topics ka saaf suthra text/summary"
+              " likhein. 2. 'mcqs': 5 MCQs banayein (har MCQ ke 4 options hon"
+              " aur 'correct_answer' un 4 options mein se ek se exact match"
+              " kare). 3. 'short_questions': 5 Important Short Questions"
+              " banayein. 4. 'long_questions': 3 Important Long Questions"
+              " banayein."
+          )
 
           if st.session_state["file_type"] == "pdf":
-            pdf_part = types.Part.from_bytes(
-                data=file_bytes, mime_type="application/pdf"
-            )
-            contents_payload = [pdf_part, prompt]
             doc = pymupdf.open(stream=file_bytes, filetype="pdf")
-            raw_text = "\n".join([page.get_text() for page in doc])
-            st.session_state["raw_text"] = raw_text
+            st.session_state["raw_text"] = "\n".join(
+                [page.get_text() for page in doc]
+            )
           else:
-            raw_text = extract_pptx_text(file_bytes)
-            st.session_state["raw_text"] = raw_text
-            contents_payload = f"{prompt}\n\nStudy Material:\n{raw_text[:25000]}"
+            st.session_state["raw_text"] = extract_pptx_text(file_bytes)
 
           response = client.models.generate_content(
               model="gemini-2.5-flash",
-              contents=contents_payload,
+              contents=build_payload(prompt),
               config=types.GenerateContentConfig(
                   response_mime_type="application/json",
                   response_schema=StudyMaterial,
@@ -153,7 +158,6 @@ if "study_data" in st.session_state:
   if st.session_state["active_box"] == "quiz":
     st.header("📝 Interactive MCQ Quiz")
     user_answers = {}
-
     for i, mcq in enumerate(data["mcqs"]):
       st.markdown(f"**Q{i+1}: {mcq['question']}**")
       user_answers[i] = st.radio(
@@ -164,11 +168,9 @@ if "study_data" in st.session_state:
     if st.button("✅ Quiz Submit Karein"):
       score = 0
       total = len(data["mcqs"])
-
       for i, mcq in enumerate(data["mcqs"]):
         selected = user_answers[i]
         correct = mcq["correct_answer"]
-
         if selected == correct:
           score += 1
           st.success(f"Q{i+1}: Sahi Jawab! ({correct})")
@@ -177,7 +179,6 @@ if "study_data" in st.session_state:
               f"Q{i+1}: Galat! Aapka jawab: '{selected}' | Sahi jawab:"
               f" '{correct}'"
           )
-
       st.info(
           f"### 🏆 Result: {score} / {total} (Sahi: {score} | Galat:"
           f" {total - score})"
@@ -203,18 +204,8 @@ if "study_data" in st.session_state:
               " mein se marks dein aur aasan alfaz mein batayein kya sahi hai"
               " aur kya kami hai."
           )
-          if st.session_state["file_type"] == "pdf":
-            payload = [
-                types.Part.from_bytes(
-                    data=st.session_state["file_bytes"],
-                    mime_type="application/pdf",
-                ),
-                eval_prompt,
-            ]
-          else:
-            payload = f"Notes: {st.session_state['raw_text'][:20000]}\n{eval_prompt}"
           eval_res = client.models.generate_content(
-              model="gemini-2.5-flash", contents=payload
+              model="gemini-2.5-flash", contents=build_payload(eval_prompt)
           )
           st.markdown(eval_res.text)
 
@@ -239,18 +230,8 @@ if "study_data" in st.session_state:
               f"Sawal: {selected_lq}\nStudent Jawab: {lq_ans}\nIs jawab ko 10"
               " mein se marks dein aur batayein kya behtari ho sakti hai."
           )
-          if st.session_state["file_type"] == "pdf":
-            payload = [
-                types.Part.from_bytes(
-                    data=st.session_state["file_bytes"],
-                    mime_type="application/pdf",
-                ),
-                eval_prompt,
-            ]
-          else:
-            payload = f"Notes: {st.session_state['raw_text'][:20000]}\n{eval_prompt}"
           eval_res = client.models.generate_content(
-              model="gemini-2.5-flash", contents=payload
+              model="gemini-2.5-flash", contents=build_payload(eval_prompt)
           )
           st.markdown(eval_res.text)
 
@@ -260,7 +241,6 @@ if "study_data" in st.session_state:
         "Upload ki gayi slides ke baray mein koi bhi sawal Roman Urdu ya English"
         " mein poochein."
     )
-
     for msg in st.session_state.get("chat_history", []):
       with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
@@ -278,7 +258,34 @@ if "study_data" in st.session_state:
               " student ke sawal ka aasan jawab do. Agar student Roman Urdu"
               f" mein pooche toh Roman Urdu mein jawab do.\nSawal: {user_q}"
           )
-          if st.session_state["file_type"] == "pdf":
-            payload = [
-                types.Part.from_bytes(
-                    data=st.session_state["file_bytes"],
+          ans = client.models.generate_content(
+              model="gemini-2.5-flash", contents=build_payload(chat_prompt)
+          )
+          st.markdown(ans.text)
+          st.session_state["chat_history"].append(
+              {"role": "assistant", "content": ans.text}
+          )
+
+  elif st.session_state["active_box"] == "slides":
+    st.header(f"📄 Uploaded File: {st.session_state.get('file_name', 'Notes')}")
+    st.text_area(
+        "Slides ka mukammal text / summary:",
+        st.session_state["raw_text"],
+        height=450,
+    )
+
+else:
+  st.info(
+      "👈 Shuru karne ke liye left sidebar mein apni **Gemini API Key** dalein"
+      " aur **PDF ya PPTX** slides upload karein."
+  )
+  c1, c2, c3, c4, c5 = st.columns(5)
+  c1.button(
+      "📝\nMCQ Quiz\n(Upload first)", disabled=True, use_container_width=True
+  )
+  c2.button(
+      "📌\nShort Questions\n(Upload first)",
+      disabled=True,
+      use_container_width=True,
+  )
+
