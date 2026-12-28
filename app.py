@@ -33,7 +33,8 @@ div.stButton > button:hover {
 
 st.title("🎓 AI Study Assistant")
 st.caption(
-    "Apni slides upload karein aur neeche diye gaye 5 boxes par click karke tayari shuru karein."
+    "Apni slides ya CamScanner PDF upload karein aur neeche diye gaye 5 boxes"
+    " par click karke tayari shuru karein."
 )
 
 
@@ -44,25 +45,23 @@ class MCQ(BaseModel):
 
 
 class StudyMaterial(BaseModel):
+  extracted_summary: str
   mcqs: list[MCQ]
   short_questions: list[str]
   long_questions: list[str]
 
 
-def extract_text(uploaded_file):
+def extract_pptx_text(file_bytes):
+  import io
+
+  prs = Presentation(io.BytesIO(file_bytes))
   text = ""
-  if uploaded_file.name.endswith(".pdf"):
-    doc = pymupdf.open(stream=uploaded_file.read(), filetype="pdf")
-    for page_num, page in enumerate(doc, 1):
-      text += f"--- Page {page_num} ---\n" + page.get_text() + "\n\n"
-  elif uploaded_file.name.endswith(".pptx"):
-    prs = Presentation(uploaded_file)
-    for slide_num, slide in enumerate(prs.slides, 1):
-      text += f"--- Slide {slide_num} ---\n"
-      for shape in slide.shapes:
-        if hasattr(shape, "text"):
-          text += shape.text + "\n"
-      text += "\n"
+  for slide_num, slide in enumerate(prs.slides, 1):
+    text += f"--- Slide {slide_num} ---\n"
+    for shape in slide.shapes:
+      if hasattr(shape, "text"):
+        text += shape.text + "\n"
+    text += "\n"
   return text
 
 
@@ -78,34 +77,56 @@ with st.sidebar:
 
   if uploaded_file and api_key:
     if st.button("🚀 Generate Study Material", use_container_width=True):
-      with st.spinner("AI aapki slides parh kar paper bana raha hai..."):
-        raw_text = extract_text(uploaded_file)
-        st.session_state["doc_text"] = raw_text
-        st.session_state["file_name"] = uploaded_file.name
+      with st.spinner("AI aapki file parh kar paper bana raha hai..."):
+        try:
+          clean_key = api_key.strip()
+          client = genai.Client(api_key=clean_key)
+          file_bytes = uploaded_file.getvalue()
+          st.session_state["file_name"] = uploaded_file.name
+          st.session_state["file_bytes"] = file_bytes
+          st.session_state["file_type"] = uploaded_file.name.split(".")[-1].lower()
 
-        client = genai.Client(api_key=api_key)
-        prompt = f"""
-                Neeche diye gaye study material ko parhein aur students ke exam ki tayari ke liye:
-                1. 5 MCQs banayein (har MCQ ke 4 options hon aur 'correct_answer' bilkul un 4 options mein se ek se exact match kare).
-                2. 5 Important Short Questions banayein.
-                3. 3 Important Long Questions banayein.
+          prompt = """
+                    Diye gaye study material (slides/notes/scanned pages) ko ghaur se parhein aur students ke exam ki tayari ke liye:
+                    1. 'extracted_summary': Is file mein likhe gaye tamam ahem topics aur notes ka saaf suthra text/summary likhein.
+                    2. 'mcqs': 5 MCQs banayein (har MCQ ke 4 options hon aur 'correct_answer' bilkul un 4 options mein se ek se exact match kare).
+                    3. 'short_questions': 5 Important Short Questions banayein.
+                    4. 'long_questions': 3 Important Long Questions banayein.
+                    """
 
-                Study Material:
-                {raw_text[:25000]}
-                """
+          if st.session_state["file_type"] == "pdf":
+            pdf_part = types.Part.from_bytes(
+                data=file_bytes, mime_type="application/pdf"
+            )
+            contents_payload = [pdf_part, prompt]
+            doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+            raw_text = "\n".join([page.get_text() for page in doc])
+            st.session_state["raw_text"] = raw_text
+          else:
+            raw_text = extract_pptx_text(file_bytes)
+            st.session_state["raw_text"] = raw_text
+            contents_payload = f"{prompt}\n\nStudy Material:\n{raw_text[:25000]}"
 
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=StudyMaterial,
-            ),
-        )
-        st.session_state["study_data"] = json.loads(response.text)
-        st.session_state["chat_history"] = []
-        st.session_state["active_box"] = "quiz"
-        st.success("✅ Tayyar hai! Ab kisi bhi box par click karein.")
+          response = client.models.generate_content(
+              model="gemini-2.5-flash",
+              contents=contents_payload,
+              config=types.GenerateContentConfig(
+                  response_mime_type="application/json",
+                  response_schema=StudyMaterial,
+              ),
+          )
+          parsed_data = json.loads(response.text)
+          st.session_state["study_data"] = parsed_data
+          if not st.session_state["raw_text"].strip():
+            st.session_state["raw_text"] = parsed_data.get(
+                "extracted_summary", ""
+            )
+
+          st.session_state["chat_history"] = []
+          st.session_state["active_box"] = "quiz"
+          st.success("✅ Tayyar hai! Ab kisi bhi box par click karein.")
+        except Exception as e:
+          st.error(f"Error details: {str(e)}")
 
 if "study_data" in st.session_state:
   data = st.session_state["study_data"]
@@ -176,15 +197,24 @@ if "study_data" in st.session_state:
     if st.button("📊 Short Answer Check Karein"):
       if sq_ans.strip():
         with st.spinner("AI check kar raha hai..."):
-          client = genai.Client(api_key=api_key)
+          client = genai.Client(api_key=api_key.strip())
+          eval_prompt = (
+              f"Sawal: {selected_sq}\nStudent Jawab: {sq_ans}\nIs jawab ko 5"
+              " mein se marks dein aur aasan alfaz mein batayein kya sahi hai"
+              " aur kya kami hai."
+          )
+          if st.session_state["file_type"] == "pdf":
+            payload = [
+                types.Part.from_bytes(
+                    data=st.session_state["file_bytes"],
+                    mime_type="application/pdf",
+                ),
+                eval_prompt,
+            ]
+          else:
+            payload = f"Notes: {st.session_state['raw_text'][:20000]}\n{eval_prompt}"
           eval_res = client.models.generate_content(
-              model="gemini-2.5-flash",
-              contents=(
-                  f"Notes: {st.session_state['doc_text'][:20000]}\nSawal:"
-                  f" {selected_sq}\nStudent Jawab: {sq_ans}\nIs jawab ko 5 mein"
-                  " se marks dein aur aasan alfaz mein batayein kya sahi hai"
-                  " aur kya kami hai."
-              ),
+              model="gemini-2.5-flash", contents=payload
           )
           st.markdown(eval_res.text)
 
@@ -204,14 +234,23 @@ if "study_data" in st.session_state:
     if st.button("📊 Long Answer Check Karein"):
       if lq_ans.strip():
         with st.spinner("AI check kar raha hai..."):
-          client = genai.Client(api_key=api_key)
+          client = genai.Client(api_key=api_key.strip())
+          eval_prompt = (
+              f"Sawal: {selected_lq}\nStudent Jawab: {lq_ans}\nIs jawab ko 10"
+              " mein se marks dein aur batayein kya behtari ho sakti hai."
+          )
+          if st.session_state["file_type"] == "pdf":
+            payload = [
+                types.Part.from_bytes(
+                    data=st.session_state["file_bytes"],
+                    mime_type="application/pdf",
+                ),
+                eval_prompt,
+            ]
+          else:
+            payload = f"Notes: {st.session_state['raw_text'][:20000]}\n{eval_prompt}"
           eval_res = client.models.generate_content(
-              model="gemini-2.5-flash",
-              contents=(
-                  f"Notes: {st.session_state['doc_text'][:20000]}\nSawal:"
-                  f" {selected_lq}\nStudent Jawab: {lq_ans}\nIs jawab ko 10"
-                  " mein se marks dein aur batayein kya behtari ho sakti hai."
-              ),
+              model="gemini-2.5-flash", contents=payload
           )
           st.markdown(eval_res.text)
 
@@ -233,51 +272,13 @@ if "study_data" in st.session_state:
 
       with st.chat_message("assistant"):
         with st.spinner("Jawab dhoonda ja raha hai..."):
-          client = genai.Client(api_key=api_key)
-          chat_prompt = f"""
-                    Tum ek helpful AI tutor ho. Diye gaye notes ki bunyad par student ke sawal ka aasan jawab do. Agar student Roman Urdu mein pooche toh Roman Urdu mein jawab do.
-                    Notes: {st.session_state['doc_text'][:25000]}
-                    Sawal: {user_q}
-                    """
-          ans = client.models.generate_content(
-              model="gemini-2.5-flash", contents=chat_prompt
+          client = genai.Client(api_key=api_key.strip())
+          chat_prompt = (
+              "Tum ek helpful AI tutor ho. Diye gaye notes/PDF ki bunyad par"
+              " student ke sawal ka aasan jawab do. Agar student Roman Urdu"
+              f" mein pooche toh Roman Urdu mein jawab do.\nSawal: {user_q}"
           )
-          st.markdown(ans.text)
-          st.session_state["chat_history"].append(
-              {"role": "assistant", "content": ans.text}
-          )
-
-  elif st.session_state["active_box"] == "slides":
-    st.header(f"📄 Uploaded File: {st.session_state.get('file_name', 'Notes')}")
-    st.text_area(
-        "Slides ka mukammal text:", st.session_state["doc_text"], height=450
-    )
-
-else:
-  st.info(
-      "👈 Shuru karne ke liye left sidebar mein apni **Gemini API Key** dalein"
-      " aur **PDF ya PPTX** slides upload karein."
-  )
-  c1, c2, c3, c4, c5 = st.columns(5)
-  c1.button(
-      "📝\nMCQ Quiz\n(Upload first)", disabled=True, use_container_width=True
-  )
-  c2.button(
-      "📌\nShort Questions\n(Upload first)",
-      disabled=True,
-      use_container_width=True,
-  )
-  c3.button(
-      "📑\nLong Questions\n(Upload first)",
-      disabled=True,
-      use_container_width=True,
-  )
-  c4.button(
-      "💬\nAI Chatbot\n(Upload first)", disabled=True, use_container_width=True
-  )
-  c5.button(
-      "📄\nUploaded Slides\n(Upload first)",
-      disabled=True,
-      use_container_width=True,
-  )
-
+          if st.session_state["file_type"] == "pdf":
+            payload = [
+                types.Part.from_bytes(
+                    data=st.session_state["file_bytes"],
