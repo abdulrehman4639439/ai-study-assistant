@@ -288,6 +288,7 @@ else:
       "📑\nLong Questions",
       "💬\nAI Chatbot",
       "📄\nUploaded Slides",
-  ]
-  for col, label in zip(cols, labels):
+      for col, label in zip(cols, labels):
+        col.button(f"{label}\n(Upload first)", disabled=True, use_container_width=True)
+
 
