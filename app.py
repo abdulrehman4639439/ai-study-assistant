@@ -118,108 +118,106 @@ with st.sidebar:
                 except Exception as e:
                     st.error(f"Error details: {str(e)}")
 
-if "study_data" in st.session_state:
-    data = st.session_state["study_data"]
+if "study_data" not in st.session_state:
+    st.info("👈 Shuru karne ke liye left sidebar mein apni Gemini API Key dalein aur PDF ya PPTX slides upload karein.")
+    st.stop()
 
-    b1, b2, b3, b4, b5 = st.columns(5)
-    with b1:
-        if st.button("📝\nMCQ Quiz\n(Test & Score)", use_container_width=True):
-            st.session_state["active_box"] = "quiz"
-    with b2:
-        if st.button("📌\nShort Questions\n(Important)", use_container_width=True):
-            st.session_state["active_box"] = "short"
-    with b3:
-        if st.button("📑\nLong Questions\n(Detailed)", use_container_width=True):
-            st.session_state["active_box"] = "long"
-    with b4:
-        if st.button("💬\nAI Chatbot\n(Ask Anything)", use_container_width=True):
-            st.session_state["active_box"] = "chat"
-    with b5:
-        if st.button("📄\nUploaded Slides\n(Read Notes)", use_container_width=True):
-            st.session_state["active_box"] = "slides"
+data = st.session_state["study_data"]
+
+b1, b2, b3, b4, b5 = st.columns(5)
+with b1:
+    if st.button("📝\nMCQ Quiz\n(Test & Score)", use_container_width=True):
+        st.session_state["active_box"] = "quiz"
+with b2:
+    if st.button("📌\nShort Questions\n(Important)", use_container_width=True):
+        st.session_state["active_box"] = "short"
+with b3:
+    if st.button("📑\nLong Questions\n(Detailed)", use_container_width=True):
+        st.session_state["active_box"] = "long"
+with b4:
+    if st.button("💬\nAI Chatbot\n(Ask Anything)", use_container_width=True):
+        st.session_state["active_box"] = "chat"
+with b5:
+    if st.button("📄\nUploaded Slides\n(Read Notes)", use_container_width=True):
+        st.session_state["active_box"] = "slides"
+
+st.write("---")
+
+if st.session_state["active_box"] == "quiz":
+    st.header("📝 Interactive MCQ Quiz")
+    user_answers = {}
+    for i, mcq in enumerate(data["mcqs"]):
+        st.markdown(f"**Q{i+1}: {mcq['question']}**")
+        user_answers[i] = st.radio("Jawab chunein:", mcq["options"], key=f"mcq_{i}", index=None)
+        st.write("")
+
+    if st.button("✅ Quiz Submit Karein"):
+        score = 0
+        total = len(data["mcqs"])
+        for i, mcq in enumerate(data["mcqs"]):
+            selected = user_answers[i]
+            correct = mcq["correct_answer"]
+            if selected == correct:
+                score += 1
+                st.success(f"Q{i+1}: Sahi Jawab! ({correct})")
+            else:
+                st.error(f"Q{i+1}: Galat! Aapka jawab: '{selected}' | Sahi jawab: '{correct}'")
+        st.info(f"### 🏆 Result: {score} / {total} (Sahi: {score} | Galat: {total - score})")
+
+elif st.session_state["active_box"] == "short":
+    st.header("📌 Important Short Questions")
+    for i, q in enumerate(data["short_questions"], 1):
+        st.info(f"**Q{i}:** {q}")
 
     st.write("---")
+    st.subheader("🤖 Apna Short Answer Check Karwayein")
+    selected_sq = st.selectbox("Sawal chunein:", data["short_questions"], key="sq_select")
+    sq_ans = st.text_area("Apna jawab likhein:", key="sq_ans")
+    if st.button("📊 Short Answer Check Karein"):
+        if sq_ans.strip():
+            with st.spinner("AI check kar raha hai..."):
+                client = genai.Client(api_key=api_key.strip())
+                eval_prompt = f"Sawal: {selected_sq}\nStudent Jawab: {sq_ans}\nIs jawab ko 5 mein se marks dein aur aasan alfaz mein batayein kya sahi hai aur kya kami hai."
+                eval_res = client.models.generate_content(model=MODEL_NAME, contents=build_payload(eval_prompt))
+                st.markdown(eval_res.text)
 
-    if st.session_state["active_box"] == "quiz":
-        st.header("📝 Interactive MCQ Quiz")
-        user_answers = {}
-        for i, mcq in enumerate(data["mcqs"]):
-            st.markdown(f"**Q{i+1}: {mcq['question']}**")
-            user_answers[i] = st.radio("Jawab chunein:", mcq["options"], key=f"mcq_{i}", index=None)
-            st.write("")
+elif st.session_state["active_box"] == "long":
+    st.header("📑 Important Long Questions")
+    for i, q in enumerate(data["long_questions"], 1):
+        st.warning(f"**Q{i}:** {q}")
 
-        if st.button("✅ Quiz Submit Karein"):
-            score = 0
-            total = len(data["mcqs"])
-            for i, mcq in enumerate(data["mcqs"]):
-                selected = user_answers[i]
-                correct = mcq["correct_answer"]
-                if selected == correct:
-                    score += 1
-                    st.success(f"Q{i+1}: Sahi Jawab! ({correct})")
-                else:
-                    st.error(f"Q{i+1}: Galat! Aapka jawab: '{selected}' | Sahi jawab: '{correct}'")
-            st.info(f"### 🏆 Result: {score} / {total} (Sahi: {score} | Galat: {total - score})")
+    st.write("---")
+    st.subheader("🤖 Apna Long Answer Check Karwayein")
+    selected_lq = st.selectbox("Sawal chunein:", data["long_questions"], key="lq_select")
+    lq_ans = st.text_area("Apna tafseeli jawab likhein:", height=150, key="lq_ans")
+    if st.button("📊 Long Answer Check Karein"):
+        if lq_ans.strip():
+            with st.spinner("AI check kar raha hai..."):
+                client = genai.Client(api_key=api_key.strip())
+                eval_prompt = f"Sawal: {selected_lq}\nStudent Jawab: {lq_ans}\nIs jawab ko 10 mein se marks dein aur batayein kya behtari ho sakti hai."
+                eval_res = client.models.generate_content(model=MODEL_NAME, contents=build_payload(eval_prompt))
+                st.markdown(eval_res.text)
 
-    elif st.session_state["active_box"] == "short":
-        st.header("📌 Important Short Questions")
-        for i, q in enumerate(data["short_questions"], 1):
-            st.info(f"**Q{i}:** {q}")
+elif st.session_state["active_box"] == "chat":
+    st.header("💬 AI Study Chatbot")
+    st.caption("Upload ki gayi slides ke baray mein koi bhi sawal Roman Urdu ya English mein poochein.")
+    for msg in st.session_state.get("chat_history", []):
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
 
-        st.write("---")
-        st.subheader("🤖 Apna Short Answer Check Karwayein")
-        selected_sq = st.selectbox("Sawal chunein:", data["short_questions"], key="sq_select")
-        sq_ans = st.text_area("Apna jawab likhein:", key="sq_ans")
-        if st.button("📊 Short Answer Check Karein"):
-            if sq_ans.strip():
-                with st.spinner("AI check kar raha hai..."):
-                    client = genai.Client(api_key=api_key.strip())
-                    eval_prompt = f"Sawal: {selected_sq}\nStudent Jawab: {sq_ans}\nIs jawab ko 5 mein se marks dein aur aasan alfaz mein batayein kya sahi hai aur kya kami hai."
-                    eval_res = client.models.generate_content(model=MODEL_NAME, contents=build_payload(eval_prompt))
-                    st.markdown(eval_res.text)
+    if user_q := st.chat_input("Apna sawal yahan likhein..."):
+        st.session_state["chat_history"].append({"role": "user", "content": user_q})
+        with st.chat_message("user"):
+            st.markdown(user_q)
 
-    elif st.session_state["active_box"] == "long":
-        st.header("📑 Important Long Questions")
-        for i, q in enumerate(data["long_questions"], 1):
-            st.warning(f"**Q{i}:** {q}")
+        with st.chat_message("assistant"):
+            with st.spinner("Jawab dhoonda ja raha hai..."):
+                client = genai.Client(api_key=api_key.strip())
+                chat_prompt = f"Tum ek helpful AI tutor ho. Diye gaye notes/PDF ki bunyad par student ke sawal ka aasan jawab do. Agar student Roman Urdu mein pooche toh Roman Urdu mein jawab do.\nSawal: {user_q}"
+                ans = client.models.generate_content(model=MODEL_NAME, contents=build_payload(chat_prompt))
+                st.markdown(ans.text)
+                st.session_state["chat_history"].append({"role": "assistant", "content": ans.text})
 
-        st.write("---")
-        st.subheader("🤖 Apna Long Answer Check Karwayein")
-        selected_lq = st.selectbox("Sawal chunein:", data["long_questions"], key="lq_select")
-        lq_ans = st.text_area("Apna tafseeli jawab likhein:", height=150, key="lq_ans")
-        if st.button("📊 Long Answer Check Karein"):
-            if lq_ans.strip():
-                with st.spinner("AI check kar raha hai..."):
-                    client = genai.Client(api_key=api_key.strip())
-                    eval_prompt = f"Sawal: {selected_lq}\nStudent Jawab: {lq_ans}\nIs jawab ko 10 mein se marks dein aur batayein kya behtari ho sakti hai."
-                    eval_res = client.models.generate_content(model=MODEL_NAME, contents=build_payload(eval_prompt))
-                    st.markdown(eval_res.text)
-
-    elif st.session_state["active_box"] == "chat":
-        st.header("💬 AI Study Chatbot")
-        st.caption("Upload ki gayi slides ke baray mein koi bhi sawal Roman Urdu ya English mein poochein.")
-        for msg in st.session_state.get("chat_history", []):
-            with st.chat_message(msg["role"]):
-                st.markdown(msg["content"])
-
-        if user_q := st.chat_input("Apna sawal yahan likhein..."):
-            st.session_state["chat_history"].append({"role": "user", "content": user_q})
-            with st.chat_message("user"):
-                st.markdown(user_q)
-
-            with st.chat_message("assistant"):
-                with st.spinner("Jawab dhoonda ja raha hai..."):
-                    client = genai.Client(api_key=api_key.strip())
-                    chat_prompt = f"Tum ek helpful AI tutor ho. Diye gaye notes/PDF ki bunyad par student ke sawal ka aasan jawab do. Agar student Roman Urdu mein pooche toh Roman Urdu mein jawab do.\nSawal: {user_q}"
-                    ans = client.models.generate_content(model=MODEL_NAME, contents=build_payload(chat_prompt))
-                    st.markdown(ans.text)
-                    st.session_state["chat_history"].append({"role": "assistant", "content": ans.text})
-
-    elif st.session_state["active_box"] == "slides":
-        st.header(f"📄 Uploaded File: {st.session_state.get('file_name', 'Notes')}")
-        st.text_area("Slides ka mukammal text / summary:", st.session_state["raw_text"], height=450)
-
-else:
-
-
-
+elif st.session_state["active_box"] == "slides":
+    st.header(f"📄 Uploaded File: {st.session_state.get('file_name', 'Notes')}")
+    st.text_area("Slides ka mukammal text / summary:", st.session_state["raw_text"], height=450)
